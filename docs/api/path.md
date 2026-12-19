@@ -10,7 +10,7 @@
 def along_path(p: Path, component: ComponentSpec, spacing: float, padding: float) -> Component
 ```
 
-*Source: [`python/gdsfactory/path.py:661`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L661)*
+*Source: [`python/gdsfactory/path.py:662`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L662)*
 
 A component with copies of `component` along the path `p`, as gdsfactory9's.
 
@@ -36,7 +36,7 @@ gf.path.along_path(p, gf.components.rectangle(size=(1, 1)), spacing=4, padding=2
 def arc(radius: float | None = 10.0, angle: float = 90, npoints: int | None = None, start_angle: float = -90, angular_step: float | None = None) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:725`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L725)*
+*Source: [`python/gdsfactory/path.py:726`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L726)*
 
 A radial arc, as gdsfactory9's ``arc``.
 
@@ -66,7 +66,7 @@ p.extrude(gf.cross_section.strip()).plot()
 def euler(radius: float = 10, angle: float = 90, p: float = 0.5, use_eff: bool = False, npoints: int | None = None, angular_step: float | None = None) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:840`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L840)*
+*Source: [`python/gdsfactory/path.py:841`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L841)*
 
 An Euler bend that transitions from straight to curved, as gdsfactory9's.
 
@@ -101,10 +101,11 @@ def extrude(p: Path, cross_section: CrossSectionSpec | None = None, width: Annot
 
 Extrude a `Path` into a component, as gdsfactory9's ``path.extrude``.
 
-Re-modeled over gdsfactory10's Rust ``extrude``; `all_angle`, `add_bbox`,
-`width_function`, `offset_function` and `hidden` are accepted for
-compatibility but not honored. An **inset** moves a port that far along the
-path, so its tangent is the one there.
+The Rust sweep checks each band's edges before simplification and
+checks the finished polygon on the database grid. A reversed offset
+or a pinched band raises `ValueError` with the band index and layer.
+A taper can end in a point. An **inset** moves a port along the path,
+so its tangent is the one there.
 
 Args:
     p: a path is a list of points (arc, straight, euler).
@@ -115,8 +116,8 @@ Args:
     all_angle: [removed: gdsfactory10 has one Component type that holds all-angle geometry; there is no ComponentAllAngle to return] if True, returns a ComponentAllAngle.
     register_cross_section: [removed: a no-op in gdsfactory 9.51 too (its extrude never reads it); gdsfactory10 ports carry their own profile, so there is nothing to register] if True, registers the cross-section factory used for extrusion in the global cross-section registry.
     add_bbox: [review -> removed: gdsfactory10 extrude builds exact band polygons; bbox layers belong to cross-section bbox_layers] Add bbox.
-    width_function: [review -> removed: dynamic section widths are owned by a materializer in gdsfactory10] Width function.
-    offset_function: [review -> removed: dynamic section offsets are owned by a materializer in gdsfactory10] Offset function.
+    width_function: Sample the primary band's width along the path, or pass a map by band index.
+    offset_function: Sample the primary band's offset along the path.
     insets: [review -> keep: gdsfactory10 honors insets on extrude to shift ports along the path] Insets.
     hidden: [review -> removed: gdsfactory10 Section.hidden has no equivalent and is ignored] Hidden.
 
@@ -145,13 +146,14 @@ gf.path.extrude(p, cross_section=gf.cross_section.strip()).plot()
 def extrude_transition(p: Path, transition: Transition | TransitionAsymmetric, all_angle: Annotated[bool, MirrorRemoved('gdsfactory10 has one Component type that holds all-angle geometry; there is no ComponentAllAngle to return')] = False, *, ports: dict[int, tuple[str, str, str]] | None = None, section_pairs: Sequence[tuple[int, int]] | None = None, skip_transition: Sequence[int] = (), hidden: Sequence[int] = (), simplify: Annotated[float | None, MirrorAdded] = None) -> Annotated[Component, MirrorTypeDivergence("gdsfactory10 returns unified Component instead of gdsfactory9's AnyComponent (Component | ComponentAllAngle)")]
 ```
 
-*Source: [`python/gdsfactory/path.py:1146`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1146)*
+*Source: [`python/gdsfactory/path.py:1147`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1147)*
 
 Extrude paired strips between two cross-sections, as gdsfactory9's.
 
 Re-modeled: `simplify` and `all_angle` are not honored. Each core port
 carries the endpoint profile relative to that port, including auxiliary
-bands. Auxiliary ports describe only their own strip.
+bands. Auxiliary ports describe only their own strip. A visible strip
+that folds or pinches on the database grid raises `ValueError`.
 
 Args:
     p: Path to extrude.
@@ -189,7 +191,7 @@ gf.path.extrude_transition(gf.path.straight(length=10), t).plot()
 def reflect_points(points: NDArray[np.float64], p1: tuple[float, float] = (0, 0), p2: tuple[float, float] = (1, 0)) -> NDArray[np.float64]
 ```
 
-*Source: [`python/gdsfactory/path.py:1310`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1310)*
+*Source: [`python/gdsfactory/path.py:1313`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1313)*
 
 Reflect points across the line `p1`-`p2`, as gdsfactory9's.
 
@@ -213,7 +215,7 @@ reflect_points([[1.0, 2.0], [3.0, 4.0]], p1=(0, 0), p2=(1, 0)).round(3).tolist()
 def smooth(points: NDArray[np.float64] | Path, radius: float = 4.0, bend: PathFactory | None = None) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:1369`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1369)*
+*Source: [`python/gdsfactory/path.py:1372`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1372)*
 
 A smooth `Path` from a series of waypoints, as gdsfactory9's.
 
@@ -238,7 +240,7 @@ p.extrude(gf.cross_section.strip()).plot()
 def spiral_archimedean(min_bend_radius: float, separation: float, number_of_loops: float, npoints: int) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:1435`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1435)*
+*Source: [`python/gdsfactory/path.py:1438`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1438)*
 
 An Archimedean spiral path, as gdsfactory9's.
 
@@ -264,7 +266,7 @@ p.extrude(gf.cross_section.strip()).plot()
 def straight(length: float = 10.0, npoints: int = 2) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:1468`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1468)*
+*Source: [`python/gdsfactory/path.py:1471`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1471)*
 
 A straight path, as gdsfactory9's ``straight``.
 
@@ -288,7 +290,7 @@ p.extrude(gf.cross_section.strip()).plot()
 def topic(radius: float = 10.0, angle: float = 90.0, p: float = 0.1, npoints: int = 100) -> Path
 ```
 
-*Source: [`python/gdsfactory/path.py:1563`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1563)*
+*Source: [`python/gdsfactory/path.py:1566`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1566)*
 
 A Third Order Polynomial Interconnected Circular bend, as gdsfactory9's.
 
@@ -317,7 +319,7 @@ p.extrude(gf.cross_section.strip()).plot()
 def transition(cross_section1: CrossSectionSpec, cross_section2: CrossSectionSpec, width_type: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine', offset_type: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine') -> Transition
 ```
 
-*Source: [`python/gdsfactory/path.py:1648`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1648)*
+*Source: [`python/gdsfactory/path.py:1651`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1651)*
 
 A smoothly-transitioning `Transition` between two cross-sections.
 
@@ -345,7 +347,7 @@ gf.path.straight(length=10).extrude_transition(t).plot()
 def transition_adiabatic(w1: float, w2: float, neff_w: Callable[[float], float], wavelength: float = 1.55, alpha: float = 1, max_length: float = 200, num_points_ODE: int = 2000) -> tuple[NDArray[np.float64], NDArray[np.float64]]
 ```
 
-*Source: [`python/gdsfactory/path.py:1690`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1690)*
+*Source: [`python/gdsfactory/path.py:1693`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1693)*
 
 The points of an optimal adiabatic transition, as gdsfactory9's.
 
@@ -377,7 +379,7 @@ x, w = transition_adiabatic(0.5, 2.0, neff_w=lambda width: 2.4 + 0.2 * width)
 def transition_asymmetric(cross_section1: CrossSectionSpec, cross_section2: CrossSectionSpec, width_type1: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine', width_type2: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine', offset_type1: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine', offset_type2: WidthTypes | Callable[[np.ndarray, float, float], np.ndarray] = 'sine') -> TransitionAsymmetric
 ```
 
-*Source: [`python/gdsfactory/path.py:1743`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1743)*
+*Source: [`python/gdsfactory/path.py:1746`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1746)*
 
 A `TransitionAsymmetric` between two cross-sections, as gdsfactory9's.
 
@@ -406,7 +408,7 @@ gf.path.straight(length=10).extrude_transition(t).plot()
 def transition_exponential(y1: float, y2: float, exp: float = 0.5) -> Callable[[NDArray[np.float64]], NDArray[np.float64]]
 ```
 
-*Source: [`python/gdsfactory/path.py:1792`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1792)*
+*Source: [`python/gdsfactory/path.py:1795`](https://github.com/gdsfactory/gdsfactory/blob/main/python/gdsfactory/path.py#L1795)*
 
 The function for an exponential width transition, as gdsfactory9's.
 

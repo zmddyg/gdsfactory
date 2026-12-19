@@ -519,10 +519,11 @@ def extrude(
 ]:
     """Extrude a `Path` into a component, as gdsfactory9's ``path.extrude``.
 
-    Re-modeled over gdsfactory10's Rust ``extrude``; `all_angle`, `add_bbox`,
-    `width_function`, `offset_function` and `hidden` are accepted for
-    compatibility but not honored. An **inset** moves a port that far along the
-    path, so its tangent is the one there.
+    The Rust sweep checks each band's edges before simplification and
+    checks the finished polygon on the database grid. A reversed offset
+    or a pinched band raises `ValueError` with the band index and layer.
+    A taper can end in a point. An **inset** moves a port along the path,
+    so its tangent is the one there.
 
     Args:
         p: a path is a list of points (arc, straight, euler).
@@ -533,8 +534,8 @@ def extrude(
         all_angle: [removed: gdsfactory10 has one Component type that holds all-angle geometry; there is no ComponentAllAngle to return] if True, returns a ComponentAllAngle.
         register_cross_section: [removed: a no-op in gdsfactory 9.51 too (its extrude never reads it); gdsfactory10 ports carry their own profile, so there is nothing to register] if True, registers the cross-section factory used for extrusion in the global cross-section registry.
         add_bbox: [review -> removed: gdsfactory10 extrude builds exact band polygons; bbox layers belong to cross-section bbox_layers] Add bbox.
-        width_function: [review -> removed: dynamic section widths are owned by a materializer in gdsfactory10] Width function.
-        offset_function: [review -> removed: dynamic section offsets are owned by a materializer in gdsfactory10] Offset function.
+        width_function: Sample the primary band's width along the path, or pass a map by band index.
+        offset_function: Sample the primary band's offset along the path.
         insets: [review -> keep: gdsfactory10 honors insets on extrude to shift ports along the path] Insets.
         hidden: [review -> removed: gdsfactory10 Section.hidden has no equivalent and is ignored] Hidden.
 
@@ -649,9 +650,9 @@ def extrude(
         simplify=simplify,
         insets=insets,
         angles=(p.start_angle, p.end_angle),
-        # The inset walk uses the exact polyline: the grid-rounded one shifts a
-        # tangent enough to matter.
-        exact=p.points if insets else None,
+        # Insets and the crossing check need the original tangents. Rounding
+        # a finely sampled loop can reverse individual offset chords.
+        exact=p.points,
         band_offsets=band_offsets,
         port_types=port_types or None,
     )
@@ -1178,7 +1179,8 @@ def extrude_transition(
 
     Re-modeled: `simplify` and `all_angle` are not honored. Each core port
     carries the endpoint profile relative to that port, including auxiliary
-    bands. Auxiliary ports describe only their own strip.
+    bands. Auxiliary ports describe only their own strip. A visible strip
+    that folds or pinches on the database grid raises `ValueError`.
 
     Args:
         p: Path to extrude.
@@ -1276,6 +1278,7 @@ def extrude_transition(
             end_angle=p.end_angle,
         )
         if i not in hidden and layer_a == layer_b and p.length() > 1e-3:
+            _gdsf._validate_transition(c, i, tuple(layer_a), p.points, points1, points2)
             c.add_polygon(np.concatenate((points1, points2[::-1])), tuple(layer_a))
         if i in selected_ports:
             start, end, port_type = selected_ports[i]

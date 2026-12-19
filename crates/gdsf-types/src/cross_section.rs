@@ -11,6 +11,9 @@
 use crate::definition::{ParamValue, Params, Reference};
 use crate::model::{Boundary, Element, Port};
 
+mod validate;
+pub use validate::transition as validate_transition;
+
 /// One transverse band of a cross-section: a strip on the layer `(layer,
 /// datatype)` from `min` to `max`, in database units, signed about the path.
 /// Core membership is explicit in [`CrossSection::core_bands`].
@@ -423,13 +426,76 @@ pub fn extrude(
     band_offsets: &[(usize, Vec<f64>, Vec<f64>)],
     profiles: Option<(&crate::Profile, &crate::Profile)>,
 ) -> Extrusion {
+    sweep(
+        path,
+        cross_section,
+        ports,
+        extra_ports,
+        simplify,
+        insets,
+        angles,
+        exact,
+        band_offsets,
+        profiles,
+        false,
+    )
+    .expect("the raw materializer does not request boundary validation")
+}
+
+/// Sweep an authored path and validate each band before returning any shapes.
+/// Internal route materializers use [`extrude`] to obtain raw walks for union.
+///
+/// # Errors
+/// Reports the index and layer of the first collapsed or folded band.
+#[allow(clippy::too_many_arguments)]
+pub fn checked_extrude(
+    path: &[[i32; 2]],
+    cross_section: &CrossSection,
+    ports: Option<(&str, &str)>,
+    extra_ports: &[(usize, &str, &str)],
+    simplify: &[(usize, f64)],
+    insets: &[(usize, f64, f64)],
+    angles: Option<(f64, f64)>,
+    exact: Option<&[[f64; 2]]>,
+    band_offsets: &[(usize, Vec<f64>, Vec<f64>)],
+    profiles: Option<(&crate::Profile, &crate::Profile)>,
+) -> Result<Extrusion, String> {
+    sweep(
+        path,
+        cross_section,
+        ports,
+        extra_ports,
+        simplify,
+        insets,
+        angles,
+        exact,
+        band_offsets,
+        profiles,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sweep(
+    path: &[[i32; 2]],
+    cross_section: &CrossSection,
+    ports: Option<(&str, &str)>,
+    extra_ports: &[(usize, &str, &str)],
+    simplify: &[(usize, f64)],
+    insets: &[(usize, f64, f64)],
+    angles: Option<(f64, f64)>,
+    exact: Option<&[[f64; 2]]>,
+    band_offsets: &[(usize, Vec<f64>, Vec<f64>)],
+    profiles: Option<(&crate::Profile, &crate::Profile)>,
+    validate: bool,
+) -> Result<Extrusion, String> {
     // A sample belongs to an input vertex. Keep the same projection for
     // both edges when snapping merges consecutive vertices. Otherwise a
     // single sub-grid segment can turn the entire taper into a straight.
     if band_offsets.iter().any(|(i, near, far)| {
         *i >= cross_section.bands.len() || near.len() != path.len() || far.len() != path.len()
     }) {
-        return Extrusion::default();
+        return Ok(Extrusion::default());
     }
     let mut retained = Vec::new();
     let points: Vec<_> = dedup(path, (!band_offsets.is_empty()).then_some(&mut retained))
@@ -437,7 +503,7 @@ pub fn extrude(
         .map(|p| p.map(f64::from))
         .collect();
     if points.len() < 2 {
-        return Extrusion::default();
+        return Ok(Extrusion::default());
     }
     // Only an inset needs the exact walk. Don't change the grid used
     // for other bands just because one has a setback.
@@ -449,12 +515,12 @@ pub fn extrude(
         if index >= cross_section.bands.len()
             || band_offsets.iter().any(|(band, _, _)| *band == index)
         {
-            return Extrusion::default();
+            return Ok(Extrusion::default());
         }
         let mut spine = exact.unwrap_or(&points).to_vec();
         spine.dedup();
         let Some(trimmed) = inset_path(&spine, start, end) else {
-            return Extrusion::default();
+            return Ok(Extrusion::default());
         };
         clipped.push((index, trimmed, start, end));
     }
@@ -474,7 +540,10 @@ pub fn extrude(
         if band.width() <= 0 {
             continue;
         }
-        let (points, _, _) = path_for(index);
+        let (points, start_angle, end_angle) = path_for(index);
+        let authored = exact
+            .filter(|p| p.len() == points.len() && !clipped.iter().any(|e| e.0 == index))
+            .unwrap_or(points);
         // A width/offset function gives every point its own edges; without one
         // the band's constant offsets are what sweep.
         let (far_at, near_at) = match band_offsets.iter().find(|(at, _, _)| *at == index) {
@@ -489,6 +558,15 @@ pub fn extrude(
         };
         let mut far = offset_polyline_varying(points, &far_at);
         let mut near = offset_polyline_varying(points, &near_at);
+        let layer = (band.layer, band.datatype);
+        if validate {
+            let valid = |edge: &[[f64; 2]], offsets: &[f64]| {
+                validate::offset(points, edge, offsets, (start_angle, end_angle), authored)
+            };
+            if validate::pinches(&far, &near) || !valid(&far, &far_at) || !valid(&near, &near_at) {
+                return Err(validate::fold_error(index, layer));
+            }
+        }
         let tolerance = simplify
             .iter()
             .find(|(band, _)| *band == index)
@@ -511,6 +589,10 @@ pub fn extrude(
         }
         xy.push(far[0][0].round() as i32);
         xy.push(far[0][1].round() as i32);
+        if validate {
+            let vertices = xy.as_chunks::<2>().0.iter().copied();
+            validate::boundary(authored, vertices, index, layer)?;
+        }
         elements.push(Element::Boundary(Boundary {
             elflags: None,
             plex: None,
@@ -533,7 +615,7 @@ pub fn extrude(
             let Ok(profile) =
                 crate::Profile::new(cross_section.clone(), cross_section.name.clone(), None)
             else {
-                return Extrusion::default();
+                return Ok(Extrusion::default());
             };
             (profile.clone(), profile)
         };
@@ -561,7 +643,7 @@ pub fn extrude(
                 face(&start_reference, retained[0]),
                 face(&end_reference, retained[retained.len() - 1]),
             ) else {
-                return Extrusion::default();
+                return Ok(Extrusion::default());
             };
             start_reference = start;
             end_reference = end;
@@ -641,11 +723,11 @@ pub fn extrude(
             mirror: false,
         });
     }
-    Extrusion {
+    Ok(Extrusion {
         elements,
         ports: port_list,
         core_ports,
-    }
+    })
 }
 
 /// Walk an inset from each end in path order. Keep only vertices strictly

@@ -46,6 +46,10 @@ REWRITES = [
         "    def add_rectangle(self, /, layer: gt.LayerSpec | int, x0: kdb.Box | kdb.DBox) -> None: ...",
     ),
     (
+        "spine: Incomplete, far: Incomplete, near: Incomplete",
+        "spine: npt.ArrayLike, far: npt.ArrayLike, near: npt.ArrayLike",
+    ),
+    (
         "def extrude(component: Component, cross_section: CrossSection, points: Incomplete,",
         "def extrude(component: Component, cross_section: CrossSection, points: npt.ArrayLike,",
     ),

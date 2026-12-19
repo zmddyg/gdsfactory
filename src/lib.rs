@@ -5494,6 +5494,43 @@ fn dbu_points(
         .collect()
 }
 
+/// A transition supplies its own varying edges. Validate those same samples
+/// in the destination grid before adding the raw polygon.
+#[pyfunction]
+fn _validate_transition(
+    component: &Component,
+    index: usize,
+    layer: (i16, i16),
+    spine: PyArrayLike2<'_, f64, AllowTypeChange>,
+    far: PyArrayLike2<'_, f64, AllowTypeChange>,
+    near: PyArrayLike2<'_, f64, AllowTypeChange>,
+) -> PyResult<()> {
+    let units = component.inner.units();
+    let convert = |points: PyArrayLike2<'_, f64, AllowTypeChange>| {
+        let values = points.as_array();
+        if values.ncols() != 2 {
+            return Err(PyValueError::new_err(
+                "transition points must have shape (N, 2)",
+            ));
+        }
+        values
+            .outer_iter()
+            .map(|p| {
+                dbu_point(units, "transition point", (p[0], p[1]))?;
+                Ok(dbu_f(units, (p[0], p[1])))
+            })
+            .collect::<PyResult<Vec<_>>>()
+    };
+    gdsf_sdk::gdsf_types::cross_section::validate_transition(
+        &convert(spine)?,
+        &convert(far)?,
+        &convert(near)?,
+        index,
+        layer,
+    )
+    .map_err(PyValueError::new_err)
+}
+
 /// Sweeps a cross-section along a polyline, adding its geometry and ports to
 /// `component`. `points` are `(x, y)` vertices in microns;
 /// `ports` names the core group's port at each end, `extra_ports` adds a port
@@ -9916,6 +9953,8 @@ mod _gdsf {
     use super::_endpoint_spine;
     #[pymodule_export]
     use super::_snap_width;
+    #[pymodule_export]
+    use super::_validate_transition;
     #[pymodule_export]
     use super::boolean;
     #[pymodule_export]

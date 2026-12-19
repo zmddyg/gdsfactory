@@ -680,8 +680,14 @@ paths can have the same hash. Do not mutate a path while using it as a key.
 `arc` build it; `arc`'s default point count uses a fixed bend resolution
 (`DEFAULT_BEND_POINTS_DISTANCE`) where gdsfactory reads the active PDK.
 `Path.extrude(cross_section)` and the module-level `extrude(p, cross_section)`
-re-model onto gdsfactory10's Rust `extrude` and return a component (the layer/width/
-function/inset arguments are not honored). `gf.path.euler` mirrors both the points and the
+use the Rust sweep and return a component. The sweep checks each drawn
+band on its own spine, including insets and sampled widths or offsets.
+`extrude_transition` checks the two interpolated edges of each visible
+same-layer pair. A folded edge or an invalid grid boundary on a simple
+path raises `ValueError` with the band index and layer. End tips,
+transverse centre-line crossings and the seam of a closed loop are
+allowed. A crossing cannot mask an interior band that pinches shut.
+`gf.path.euler` mirrors both the points and the
 exit tangent for a negative turn, so appended segments and extruded ports
 follow the same heading.
 

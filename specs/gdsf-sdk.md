@@ -245,8 +245,11 @@ units.
   `add_path(layer, width, points)`. A layer is a `(layer, datatype)` pair.
 - **Ports:** a component has `Port`s only. `add_port(name, position, angle,
   cross_section)` adds one; `extrude(path, cross_section, endpoint_profiles, ports,
-  extra_ports, simplify)` sweeps a profile with `gdsf_types::extrude`, adding its
-  geometry and core ports with their physical endpoint values. If a nonzero
+  extra_ports, simplify)` sweeps a profile with
+  `gdsf_types::cross_section::checked_extrude`, adding its geometry and
+  core ports with their physical endpoint values. A folded or collapsed
+  band returns `ComponentError::InvalidExtrusion` before any shapes or ports
+  are appended, including when an earlier band is valid. If a nonzero
   band inset prevents the sweep, it returns `ComponentError::InvalidInset`
   before changing the component. `ports()`, `port(name)`,
   and `port_specs()`, the definition interface derived from the ports (name and

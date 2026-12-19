@@ -789,6 +789,15 @@ claim. Auxiliary ports use their own endpoint samples for
 both centre and width. A missing band or a sample count mismatch yields
 an empty extrusion instead of substituting a constant width.
 
+`cross_section::checked_extrude` uses the same sweep for authored paths.
+It checks both edges of every drawn band for reversed progress before
+simplification, including the declared end-face normals on coarse curves.
+It tests the final closed walk on the database grid before any union
+can remove a spike. Coincident neighbours at a taper tip count as a
+single vertex. An intentional transverse crossing of the centre line
+allows a non-simple outline, but local folds of its original offset
+are still errors. The raw route materializer keeps its union semantics.
+
 A cross-section is *declared by a factory*: the factory is a schema-only
 definition of kind `DefinitionKind::CrossSection` (its `params` are the
 signature), and a [`CrossSectionRealization`] pairs the factory call's `params`

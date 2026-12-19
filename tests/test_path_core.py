@@ -444,11 +444,16 @@ def test_path_smooth() -> None:
     points = np.array([(-50, 50), (-100, 100), (-100, 200)])
 
     P = gf.path.smooth(points=points, radius=10, bend=gf.path.euler)
-    section = ((1, 0), -10.0, 10.0)
+    section = ((1, 0), -5.0, 5.0)
     X = gf.cross_section.strip(width=None, sections=(section,))
 
     c = P.extrude(cross_section=X)
-    assert np.isclose(c.area((1, 0)), 3404.6317885)
+    assert c.area((1, 0)) == pytest.approx(1702.362091)
+
+    # The original 20 um band reaches the bend centre. Its area looked
+    # plausible even though the inner edge crossed itself in the GDS.
+    with pytest.raises(ValueError, match="band 0"):
+        P.extrude(gf.rect((1, 0), 20.0))
 
 
 @given(
@@ -695,6 +700,11 @@ def double_loop() -> Component:
     s3 = ((3, 0), -0.5, 0.5)
     X = gf.cross_section.cross_section(width=None, sections=(s0, s1, s2, s3))
     return gf.path.extrude(P, X, simplify=0.3)
+
+
+def test_explicit_double_loop_is_still_supported() -> None:
+    c = double_loop()
+    assert {(0, 0), (1, 0), (2, 0), (3, 0)} <= set(c.layers)
 
 
 @gf.cell

@@ -9,9 +9,9 @@
 //! the way gdsfactory does.
 
 use gdsf_types::{
-    cell_name, definition_id, extrude, parse_cell_name, Aref, Bbox, Boundary, Cell, CellId,
-    CellKey, CircuitFile, CrossSection, DefinitionId, Element, GdsBox, Info, Instance, LayoutFacet,
-    Module, ModuleBody, ModuleNet, Node, Params, Path, Pin, Port, PortSpec, Property, Realization,
+    cell_name, definition_id, parse_cell_name, Aref, Bbox, Boundary, Cell, CellId, CellKey,
+    CircuitFile, CrossSection, DefinitionId, Element, GdsBox, Info, Instance, LayoutFacet, Module,
+    ModuleBody, ModuleNet, Node, Params, Path, Pin, Port, PortSpec, Property, Realization,
     Reference, Sref, Terminal, Text, Units,
 };
 
@@ -311,6 +311,9 @@ pub enum ComponentError {
     /// A setback would leave no usable path, or cannot be applied to the band.
     #[error("invalid extrusion inset: use a constant band and leave a nonempty path on the grid")]
     InvalidInset,
+    /// An authored band collapsed, folded back or crossed itself.
+    #[error("{0}")]
+    InvalidExtrusion(String),
     /// No reference has that handle.
     #[error("no reference {0} in this component")]
     NoInstance(usize),
@@ -1850,7 +1853,7 @@ impl Component {
         band_offsets: &[(usize, Vec<f64>, Vec<f64>)],
         profiles: Option<(&gdsf_types::Profile, &gdsf_types::Profile)>,
     ) -> Result<(), ComponentError> {
-        let result = extrude(
+        let result = gdsf_types::cross_section::checked_extrude(
             path,
             cross_section,
             ports,
@@ -1861,7 +1864,8 @@ impl Component {
             exact,
             band_offsets,
             profiles,
-        );
+        )
+        .map_err(ComponentError::InvalidExtrusion)?;
         if result.elements.is_empty() && insets.iter().any(|&(_, a, b)| a != 0.0 || b != 0.0) {
             return Err(ComponentError::InvalidInset);
         }
@@ -3355,6 +3359,41 @@ mod tests {
 
     fn profile() -> gdsf_types::Profile {
         gdsf_types::Profile::rectangle(1, 0, 500)
+    }
+
+    #[test]
+    fn an_invalid_auxiliary_sweep_leaves_the_component_untouched() {
+        use gdsf_types::Band;
+
+        let mut c = Component::new("test");
+        c.add_rectangle((2, 0), [0, 0], [20, 20]);
+        let xs = CrossSection::new(
+            "test",
+            vec![Band::new(1, 0, -5, 5), Band::new(42, 3, -100, -90)],
+        );
+        let draw = |c: &mut Component, path: &[[i32; 2]], angles| {
+            c.extrude(
+                path,
+                &xs,
+                Some(("a", "b")),
+                &[],
+                &[],
+                &[],
+                angles,
+                None,
+                &[],
+                None,
+            )
+        };
+        let error = draw(&mut c, &[[0, 0], [100, 100], [0, 200]], Some((0., 180.))).unwrap_err();
+        assert!(matches!(error, ComponentError::InvalidExtrusion(message)
+            if message.contains("band 1 on layer 42/3")));
+        assert_eq!(c.element_count(), 1);
+        assert!(c.ports().is_empty());
+
+        draw(&mut c, &[[0, 0], [200, 0]], None).unwrap();
+        assert_eq!(c.element_count(), 3);
+        assert_eq!(c.ports().len(), 2);
     }
 
     /// An array reference's port is named by its **element**

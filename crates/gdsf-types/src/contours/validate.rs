@@ -30,6 +30,44 @@ fn entry(bounds: Bounds, i: usize) -> Entry {
     GeomWithData::new(rstar::primitives::Rectangle::from_aabb(bounds), i)
 }
 
+/// Allow intentional centre-line crossings, such as the two lobes of a
+/// loop. A tangential contact or a retrace is not a transverse crossing.
+pub(crate) fn spine_crosses(points: &[Point]) -> bool {
+    // A sample exactly on a crossing splits one straight segment into
+    // two. Remove straight continuations so the answer does not depend
+    // on sampling density. Retain reversals and genuine corners.
+    let points: Vec<_> = points
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            if i > 0 && i + 1 < points.len() {
+                let (a, c) = (points[i - 1], points[i + 1]);
+                if ((a < b && b < c) || (c < b && b < a)) && turn(a, b, c) == 0. {
+                    return None;
+                }
+            }
+            Some(b)
+        })
+        .collect();
+    let mut tree = RTree::<Entry>::new();
+    for (i, [a, b]) in edges(&points).enumerate() {
+        let rect = bounds([a, b]);
+        let opposite = |x: f64, y: f64| x < 0. && y > 0. || x > 0. && y < 0.;
+        if tree.locate_in_envelope_intersecting(rect).any(|e| {
+            let j = e.data;
+            let [c, d] = [points[j], points[j + 1]];
+            j + 1 < i
+                && opposite(turn(a, b, c), turn(a, b, d))
+                && opposite(turn(c, d, a), turn(c, d, b))
+        }) {
+            return true;
+        }
+        tree.insert(entry(rect, i));
+    }
+    false
+}
+
 /// A closed ring may have straight continuations, but no reversals,
 /// non-adjacent contacts or zero-length edges. Imported walks use the same
 /// test to decide whether they need non-zero fill normalization.
@@ -122,15 +160,109 @@ fn integer_simplicity_matches_robust_predicates() {
     }
 }
 
-fn simple_grid_impl<T: GridCoord>(points: &[[i32; 2]]) -> bool {
+#[test]
+fn long_grid_rings_match_robust_intersections() {
+    let check = |ring: &[[i32; 2]]| {
+        let exact: Vec<_> = ring.iter().map(|p| p.map(f64::from)).collect();
+        assert_eq!(simple_grid(ring), simple(&exact), "{ring:?}");
+    };
+    // Both axes, repeated vertices, and crossings introduced at each sample.
+    for size in [9, 17, 64] {
+        let mut ring: Vec<_> = (0..size).map(|i| [i, i % 3]).collect();
+        ring.extend((0..size).rev().map(|i| [i, i % 3 + 12]));
+        ring.push(ring[0]);
+        assert!(simple_grid(&ring));
+        for i in 1..ring.len() - 1 {
+            for y in [-1, 0, 12, 15] {
+                let mut variant = ring.clone();
+                variant[i][1] = y;
+                check(&variant);
+                for p in &mut variant {
+                    p.swap(0, 1);
+                }
+                check(&variant);
+            }
+        }
+    }
+    // Many overlapping projections force the spatial-index fallback.
+    let mut comb: Vec<_> = (0..80)
+        .map(|i| [if i % 2 == 0 { i32::MIN } else { i32::MAX - 1 }, i])
+        .collect();
+    comb.extend([
+        [i32::MAX, 79],
+        [i32::MAX, -1],
+        [i32::MIN, -1],
+        [i32::MIN, 0],
+    ]);
+    check(&comb);
+    comb[27] = comb[18];
+    check(&comb);
+}
+
+/// Most offset curves contain hundreds of short edges with only a few
+/// overlapping projections. Scan in order along the wider axis. A comb
+/// can have quadratic overlap on one axis, so bound the work and fall
+/// back to the two-dimensional index used for unrounded contours.
+fn simple_sweep<T: GridCoord>(points: &[[i32; 2]], axis: usize) -> bool {
     let n = points.len() - 1;
+    let other = 1 - axis;
+    let mut boxes = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = points[i];
+        let b = points[i + 1];
+        let c = points[(i + 2) % n];
+        if !valid_corner::<T>(a, b, c) {
+            return false;
+        }
+        boxes.push((
+            a[axis].min(b[axis]),
+            a[axis].max(b[axis]),
+            a[other].min(b[other]),
+            a[other].max(b[other]),
+            i,
+        ));
+    }
+    boxes.sort_unstable_by_key(|b| b.0);
+    let mut remaining = n.saturating_mul(8);
+    for (at, &(_, end, low, high, i)) in boxes.iter().enumerate() {
+        for &(start, _, lo, hi, j) in &boxes[at + 1..] {
+            if start > end {
+                break;
+            }
+            if remaining == 0 {
+                let ring: Vec<_> = points.iter().map(|p| p.map(f64::from)).collect();
+                return simple(&ring);
+            }
+            remaining -= 1;
+            let delta = i.abs_diff(j);
+            if delta != 1
+                && delta != n - 1
+                && lo <= high
+                && low <= hi
+                && crosses_grid::<T>([points[i], points[i + 1]], [points[j], points[j + 1]])
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn valid_corner<T: GridCoord>(a: [i32; 2], b: [i32; 2], c: [i32; 2]) -> bool {
+    a != b && (orient::<T>(a, b, c) != T::from(0) || (a < b && b < c) || (c < b && b < a))
+}
+
+fn simple_grid_impl<T: GridCoord>(points: &[[i32; 2]], axis: usize) -> bool {
+    let n = points.len() - 1;
+    if n > 16 {
+        return simple_sweep::<T>(points, axis);
+    }
     let mut boxes = [(0_i32, 0_i32, 0_i32, 0_i32); 16];
     for i in 0..n {
         let a = points[i];
         let b = points[i + 1];
         let c = points[(i + 2) % n];
-        if a == b || (orient::<T>(a, b, c) == T::from(0) && !((a < b && b < c) || (c < b && b < a)))
-        {
+        if !valid_corner::<T>(a, b, c) {
             return false;
         }
         let bounds = (
@@ -157,7 +289,7 @@ fn simple_grid_impl<T: GridCoord>(points: &[[i32; 2]]) -> bool {
     true
 }
 
-/// Integer mirror of `simple` for small imported rings. i32 coordinates are
+/// Integer mirror of `simple` for grid rings. i32 coordinates are
 /// exact in f64, so i128 orientations match robust's signs.
 pub(crate) fn simple_grid(points: &[[i32; 2]]) -> bool {
     if points.len() < 4 || points.first() != points.last() {
@@ -176,10 +308,13 @@ pub(crate) fn simple_grid(points: &[[i32; 2]]) -> bool {
         max[0] = max[0].max(p[0]);
         max[1] = max[1].max(p[1]);
     }
-    if max[0].abs_diff(min[0]) <= 1_000_000_000 && max[1].abs_diff(min[1]) <= 1_000_000_000 {
-        simple_grid_impl::<i64>(points)
+    let width = max[0].abs_diff(min[0]);
+    let height = max[1].abs_diff(min[1]);
+    let axis = usize::from(height > width);
+    if width.max(height) <= 1_000_000_000 {
+        simple_grid_impl::<i64>(points, axis)
     } else {
-        simple_grid_impl::<i128>(points)
+        simple_grid_impl::<i128>(points, axis)
     }
 }
 
